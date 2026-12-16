@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autoBraille"
-version = "1.0.8"
+version = "1.0.9"
 description = "Universal multi-script braille translation and Perkins keyboard input auto-switching for NVDA."
 readme = "README.md"
 authors = [
     { name = "Alireza Mamani & Antigravity" }
 ]
 license = { text = "GPL-2.0-or-later" }
-requires-python = ">=3.11, <3.16"
+requires-python = ">=3.14, <3.16"
 keywords = [
     "nvda",
     "braille",
@@ -33,9 +33,6 @@ classifiers = [
     "License :: OSI Approved :: GNU General Public License v2 or later (GPLv2+)",
     "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
     "Topic :: Adaptive Technologies",

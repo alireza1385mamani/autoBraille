@@ -5,10 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.9] - 2026-12-16
 
-### Changed
-- **Python 3.15 Compatibility**: Expanded the supported Python range to 3.11–3.15, added Python 3.15 to the Windows CI and package-build targets, and retained Python 3.11 compatibility for NVDA's embedded runtime.
+### Added
+- **Python 3.14 and 3.15 Support**: Set the supported Python range to 3.14–3.15, test both versions in Windows CI, and build the add-on with Python 3.15.
+
+### Performance
+- Cache compiled custom-dictionary regular expressions to avoid rebuilding them during repeated translations.
+- Allocate the text-sized overlap map only when custom dictionary or math matches need it.
 
 ## [1.0.8] - 2026-10-10
 

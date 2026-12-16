@@ -38,7 +38,7 @@ Please maintain a respectful, welcoming, and inclusive environment for all contr
    git checkout -b feature/my-new-feature
    ```
 2. Adhere to code conventions:
-   * Python 3.10+ syntax with strict type annotations (`typing.NamedTuple`, `Optional`, `List`, `Dict`, `Tuple`, `Set`).
+   * Python 3.14+ syntax with strict type annotations (`typing.NamedTuple`, `Optional`, `List`, `Dict`, `Tuple`, `Set`).
    * Indentation: tabs (standard for the NVDA codebase).
    * Screen reader friendly: use descriptive identifiers (e.g. `cell_idx`, `char_idx`, `braille_cell`) rather than cryptic single letters.
    * NVDA Add-on Store compliance: guard settings panel registration against execution on Secure Desktop (`globalVars.appArgs.secureMode`).

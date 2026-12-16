@@ -3,7 +3,7 @@
 """Unified Test Runner for Auto Braille.
 
 Executes all test suites across isolated Python processes, preventing cross-test mock pollution,
-and validates bytecode compilation on the active Python interpreter. Windows CI runs it on Python 3.15, 3.14, and 3.11.
+and validates bytecode compilation on the active Python interpreter. Windows CI runs it on Python 3.15 and 3.14.
 """
 
 from __future__ import annotations

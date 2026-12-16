@@ -203,7 +203,7 @@ Read the comprehensive [Developer Guide](DEVELOPER_GUIDE.md).
 
 ### Python Version & Environment Compatibility
 
-Auto Braille is developed, compiled, and tested against **Python 3.15 as its primary target**, while maintaining compatibility with NVDA's Python 3.11 runtime environment.
+Auto Braille is developed, compiled, and tested on Windows with **Python 3.14 and 3.15**.
 
 ### Building from Source
 

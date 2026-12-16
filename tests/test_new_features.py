@@ -605,6 +605,13 @@ def test_custom_dictionary_overrides():
     segs_cs2 = segmenter.segment_text("latex is lowercase.", custom_dictionary=rule_cs)
     assert not any(s[3] == "custom:en-ueb-math.ctb" for s in segs_cs2)
 
+    segmenter._compile_custom_dictionary_pattern.cache_clear()
+    segmenter.segment_text("LaTeX is useful.", custom_dictionary=rule_cs)
+    segmenter.segment_text("LaTeX is useful.", custom_dictionary=rule_cs)
+    cache_info = segmenter._compile_custom_dictionary_pattern.cache_info()
+    assert cache_info.misses == 1
+    assert cache_info.hits == 1
+
     # 5.4 Priority over math & literary
     rule_math_override = [
         {"pattern": "f(x) = x^2", "table": "en-ueb-g2.ctb", "case_sensitive": False},

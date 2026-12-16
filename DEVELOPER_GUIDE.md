@@ -547,15 +547,15 @@ Translators create `addon/locale/<lang>/LC_MESSAGES/autoBraille.po` using POEdit
 ## 18. Build System & Automated CI/CD
 
 ### Building via Python (`build.py`)
-### Python Version Support (Python 3.15 Default & 3.11 Backward Compatibility)
-Auto Braille is developed, compiled, and tested against **Python 3.15 as its primary target**, with Python 3.14 and 3.11 also covered by Windows CI. Source code remains compatible with Python 3.11 for NVDA's embedded runtime.
+### Python Version Support (Python 3.14 & 3.15)
+Auto Braille is developed, compiled, and tested on Windows with **Python 3.14 and 3.15**.
 
 Auto Braille utilizes a standalone packaging script:
 ```bash
 python build.py
 ```
 This automatically verifies bytecode compilation across all source modules with `py_compile`, inspects `addon/manifest.ini`, excludes bytecode (`.pyc`, `__pycache__`) and development files, and packages a clean distributable archive:
-`dist/autoBraille-1.0.7.nvda-addon`
+`dist/autoBraille-1.0.9.nvda-addon`
 
 ### Building via PowerShell (`build.ps1`)
 On Windows, you can package and optionally run all tests in one step:
@@ -564,8 +564,8 @@ powershell -ExecutionPolicy Bypass -File build.ps1 -RunTests
 ```
 
 ### GitHub Actions CI/CD (`.github/workflows/release.yml`)
-* Pushes and PRs on `main` execute unit tests on Windows with **Python 3.15**, **Python 3.14**, and **Python 3.11**.
-* Pushing a version tag (`v*`, e.g. `v1.0.7`) triggers automated testing, packages `autoBraille-X.X.X.nvda-addon`, and creates a GitHub Release with the bundle attached.
+* Pushes and PRs on `main` execute unit tests on Windows with **Python 3.15** and **Python 3.14**.
+* Pushing a version tag (`v*`, e.g. `v1.0.9`) triggers automated testing, packages `autoBraille-X.X.X.nvda-addon`, and creates a GitHub Release with the bundle attached.
 
 ---
 

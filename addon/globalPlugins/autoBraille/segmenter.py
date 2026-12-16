@@ -18,6 +18,7 @@ execution and zero latency during NVDA braille display refreshes.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
 try:
@@ -98,6 +99,15 @@ def has_secondary_scripts(text: str, secondary_scripts: Set[str]) -> bool:
 LATIN_WORD_TOKEN_PATTERN: re.Pattern[str] = re.compile(
 	r"[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF¿¡]+(?:['’][a-zA-Z\u00C0-\u024F\u1E00-\u1EFF¿¡]+)?"
 )
+
+
+@lru_cache(maxsize=256)
+def _compile_custom_dictionary_pattern(pattern: str, case_sensitive: bool) -> re.Pattern[str]:
+	escaped_pattern = re.escape(pattern)
+	prefix = r"(?<!\w)" if pattern[0].isalnum() else ""
+	suffix = r"(?!\w)" if pattern[-1].isalnum() else ""
+	flags = 0 if case_sensitive else re.IGNORECASE
+	return re.compile(f"{prefix}{escaped_pattern}{suffix}", flags)
 
 
 def segment_latin_sub_languages(
@@ -405,7 +415,7 @@ def segment_text(
 	# Identify high-priority custom lexicon and math formula spans
 	priority_spans: List[Tuple[int, int, str]] = []
 	n_len = len(text)
-	occupied = [False] * n_len
+	occupied: Optional[List[bool]] = None
 
 	# 1. Custom lexicon / dictionary overrides (highest priority)
 	if custom_dictionary:
@@ -416,30 +426,34 @@ def segment_text(
 			tbl = entry.get("table")
 			if not isinstance(pat, str) or not isinstance(tbl, str) or not pat.strip() or not tbl.strip():
 				continue
-			cs = entry.get("case_sensitive", False)
-			flags = 0 if cs else re.IGNORECASE
-			p_esc = re.escape(pat)
-			prefix = r"(?<!\w)" if pat[0].isalnum() else ""
-			suffix = r"(?!\w)" if pat[-1].isalnum() else ""
+			case_sensitive = bool(entry.get("case_sensitive", False))
 			try:
-				regex = re.compile(f"{prefix}{p_esc}{suffix}", flags)
+				regex = _compile_custom_dictionary_pattern(pat, case_sensitive)
 				for m in regex.finditer(text):
 					s, e = m.start(), m.end()
-					if not any(occupied[i] for i in range(s, e)):
-						priority_spans.append((s, e, f"custom:{tbl}"))
-						for i in range(s, e):
-							occupied[i] = True
+					if occupied is not None and any(occupied[i] for i in range(s, e)):
+						continue
+					priority_spans.append((s, e, f"custom:{tbl}"))
+					if occupied is None:
+						occupied = [False] * n_len
+					for i in range(s, e):
+						occupied[i] = True
 			except Exception:
 				pass
 
 	# 2. Math & STEM formulas
 	if detect_math and scripts_data.has_math_candidate(text):
 		math_spans = scripts_data.find_math_spans(text)
+		if math_spans and occupied is None:
+			occupied = [False] * n_len
 		for s, e, m_text in math_spans:
-			if not any(occupied[i] for i in range(s, e)):
-				priority_spans.append((s, e, f"math:{math_table}"))
-				for i in range(s, e):
-					occupied[i] = True
+			if occupied is not None and any(occupied[i] for i in range(s, e)):
+				continue
+			priority_spans.append((s, e, f"math:{math_table}"))
+			if occupied is None:
+				occupied = [False] * n_len
+			for i in range(s, e):
+				occupied[i] = True
 
 	# Fast-path: If no custom dictionary matches and no math formulas detected
 	if not priority_spans:
