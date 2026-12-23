@@ -13,6 +13,7 @@ keyboard language in sync with the active Windows keyboard layout in real time.
 from __future__ import annotations
 
 import os
+import unicodedata
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import addonHandler
@@ -50,6 +51,115 @@ from . import translator
 addonHandler.initTranslation()
 
 
+def _is_emoji_base(character: str) -> bool:
+	codepoint = ord(character)
+	if 0x1F3FB <= codepoint <= 0x1F3FF:
+		return False
+	return (
+		0x1F000 <= codepoint <= 0x1FAFF
+		or 0x2600 <= codepoint <= 0x27FF
+		or 0x1F1E6 <= codepoint <= 0x1F1FF
+		or codepoint
+		in {
+			0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139,
+			0x2194, 0x2195, 0x2196, 0x2197, 0x2198, 0x2199,
+			0x21A9, 0x21AA, 0x231A, 0x231B, 0x2328, 0x23CF,
+			0x23E9, 0x23EA, 0x23EB, 0x23EC, 0x23ED, 0x23EE,
+			0x23EF, 0x23F0, 0x23F1, 0x23F2, 0x23F3, 0x23F8,
+			0x23F9, 0x23FA, 0x24C2, 0x25AA, 0x25AB, 0x25B6,
+			0x25C0, 0x25FB, 0x25FC, 0x25FD, 0x25FE,
+			0x2934, 0x2935, 0x2B05, 0x2B06, 0x2B07, 0x2B1B,
+			0x2B1C, 0x2B50, 0x2B55, 0x3030, 0x303D, 0x3297,
+			0x3299,
+		}
+	)
+
+
+def _emoji_sequence_end(text: str, start: int) -> Optional[int]:
+	"""Return the end of one emoji presentation sequence, if one starts here."""
+	character = text[start]
+	if character in "#*0123456789":
+		end = start + 1
+		if end < len(text) and text[end] == "\ufe0f":
+			end += 1
+		return end + 1 if end < len(text) and text[end] == "\u20e3" else None
+
+	codepoint = ord(character)
+	if 0x1F1E6 <= codepoint <= 0x1F1FF:
+		if start + 1 < len(text) and 0x1F1E6 <= ord(text[start + 1]) <= 0x1F1FF:
+			return start + 2
+		return None
+	if not _is_emoji_base(character):
+		return None
+
+	end = start + 1
+
+	def consume_emoji_modifiers(position: int) -> int:
+		while position < len(text) and text[position] in ("\ufe0e", "\ufe0f"):
+			position += 1
+		if position < len(text) and 0x1F3FB <= ord(text[position]) <= 0x1F3FF:
+			position += 1
+		if position < len(text) and text[position] == "\u20e3":
+			position += 1
+		while position < len(text) and 0xE0020 <= ord(text[position]) <= 0xE007E:
+			position += 1
+		if position < len(text) and text[position] == "\U000E007F":
+			position += 1
+		return position
+
+	end = consume_emoji_modifiers(end)
+	while end + 1 < len(text) and text[end] == "\u200d" and _is_emoji_base(text[end + 1]):
+		end = consume_emoji_modifiers(end + 2)
+	return end
+
+
+def _describe_emoji_sequence(
+	sequence: str,
+	locale: str,
+	process_symbol: Callable[[str, str], str],
+) -> str:
+	description = process_symbol(locale, sequence)
+	if description and description != sequence:
+		return description
+
+	if sequence.endswith("\u20e3") and sequence[0] in "#*0123456789":
+		key = process_symbol(locale, sequence[0])
+		if not key or key == sequence[0]:
+			key = unicodedata.name(sequence[0], sequence[0]).lower().replace("_", " ")
+		return f"{key} keycap"
+
+	codepoints = [ord(character) for character in sequence]
+	if len(codepoints) == 2 and all(0x1F1E6 <= codepoint <= 0x1F1FF for codepoint in codepoints):
+		country_code = "".join(chr(ord("a") + codepoint - 0x1F1E6) for codepoint in codepoints)
+		return f"flag {country_code}"
+
+	descriptions: List[str] = []
+	skin_tone_names = (
+		"light skin tone",
+		"medium-light skin tone",
+		"medium skin tone",
+		"medium-dark skin tone",
+		"dark skin tone",
+	)
+	for character in sequence:
+		codepoint = ord(character)
+		if character in ("\ufe0e", "\ufe0f", "\u200d", "\u20e3") or 0xE0020 <= codepoint <= 0xE007F:
+			continue
+		if 0x1F3FB <= codepoint <= 0x1F3FF:
+			descriptions.append(skin_tone_names[codepoint - 0x1F3FB])
+			continue
+		if 0x1F1E6 <= codepoint <= 0x1F1FF:
+			continue
+		part = process_symbol(locale, character)
+		if not part or part == character:
+			part = unicodedata.name(character, "").lower().replace("_", " ")
+		if part:
+			descriptions.append(part)
+	if descriptions:
+		return ", ".join(descriptions)
+	return sequence
+
+
 class _EmojiDescriptionOffsetConverter:
 	"""Replace named emoji with NVDA CLDR descriptions while preserving text offsets."""
 
@@ -61,18 +171,43 @@ class _EmojiDescriptionOffsetConverter:
 		self._encoded_to_str: List[int] = []
 		encoded_parts: List[str] = []
 		encoded_length = 0
-		for index, character in enumerate(text):
-			self._str_to_encoded.append(encoded_length)
-			codepoint = ord(character)
-			if 0x1F000 <= codepoint <= 0x1FAFF or 0x2600 <= codepoint <= 0x27FF:
-				replacement = characterProcessing.processSpeechSymbol(locale, character)
-			else:
-				replacement = character
-			if not replacement:
-				replacement = character
+		index = 0
+		while index < len(text):
+			sequence_end = _emoji_sequence_end(text, index)
+			if sequence_end is None:
+				self._str_to_encoded.append(encoded_length)
+				encoded_parts.append(text[index])
+				self._encoded_to_str.append(index)
+				encoded_length += 1
+				index += 1
+				continue
+
+			sequence = text[index:sequence_end]
+			replacement = _describe_emoji_sequence(
+				sequence,
+				locale,
+				characterProcessing.processSpeechSymbol,
+			)
+			if replacement == sequence:
+				replacement = sequence
+				for source_index in range(index, sequence_end):
+					self._str_to_encoded.append(encoded_length + source_index - index)
+					self._encoded_to_str.append(source_index)
+				encoded_parts.append(replacement)
+				encoded_length += len(replacement)
+				index = sequence_end
+				continue
+
+			if index > 0 and unicodedata.category(text[index - 1])[0] in ("L", "N", "S"):
+				replacement = f" {replacement}"
+			if sequence_end < len(text) and unicodedata.category(text[sequence_end])[0] in ("L", "N", "S"):
+				replacement = f"{replacement} "
+			for _ in range(index, sequence_end):
+				self._str_to_encoded.append(encoded_length)
 			encoded_parts.append(replacement)
 			self._encoded_to_str.extend([index] * len(replacement))
 			encoded_length += len(replacement)
+			index = sequence_end
 		self.encoded = "".join(encoded_parts)
 
 	@property
@@ -962,10 +1097,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 		original_inbuf = inbuf
 		offset_converters: List[Any] = []
-		if any(
-			0x1F000 <= ord(character) <= 0x1FAFF or 0x2600 <= ord(character) <= 0x27FF
-			for character in inbuf
-		):
+		if any(_emoji_sequence_end(inbuf, index) is not None for index in range(len(inbuf))):
 			import languageHandler
 
 			emoji_converter = _EmojiDescriptionOffsetConverter(inbuf, languageHandler.getLanguage())

@@ -256,9 +256,14 @@ language_handler_mock.getLanguage = lambda: "en"
 sys.modules["languageHandler"] = language_handler_mock
 
 character_processing_mock = types.ModuleType("characterProcessing")
-character_processing_mock.processSpeechSymbol = lambda locale, symbol: (
-    "goggles" if symbol == "🥽" else symbol
-)
+emoji_names = {
+    "🥽": "goggles",
+    "😀": "grinning face",
+    "👨‍👩‍👧‍👦": "family",
+    "👍🏽": "thumbs up medium skin tone",
+    "🇺🇸": "flag United States",
+}
+character_processing_mock.processSpeechSymbol = lambda locale, symbol: emoji_names.get(symbol, symbol)
 sys.modules["characterProcessing"] = character_processing_mock
 
 scriptHandler_mock = types.ModuleType("scriptHandler")
@@ -517,13 +522,13 @@ def test_nvda_unicode_normalization():
         cursorPos=1,
     )
 
-    assert calls[0][0] == "goggles株式会社😀"
-    assert calls[0][1] == [1] * 7 + [2] * 4 + [3]
-    assert calls[0][2] == 7
-    assert len(cells) == 12
-    assert b2r == [0] * 7 + [1] * 4 + [2]
-    assert r2b == [0, 7, 11]
-    assert cursor == 7
+    assert calls[0][0] == "goggles 株式会社 grinning face"
+    assert calls[0][1] == [1] * 8 + [2] * 4 + [3] * (1 + len("grinning face"))
+    assert calls[0][2] == 8
+    assert len(cells) == 8 + 4 + 1 + len("grinning face")
+    assert b2r == [0] * 8 + [1] * 4 + [2] * (1 + len("grinning face"))
+    assert r2b == [0, 8, 12]
+    assert cursor == 8
 
     calls.clear()
     mixed_text = "🥽㍿😀 سلام"
@@ -532,7 +537,7 @@ def test_nvda_unicode_normalization():
         mixed_text,
         cursorPos=1,
     )
-    assert "".join(call[0] for call in calls) == "goggles株式会社😀 سلام"
+    assert "".join(call[0] for call in calls) == "goggles 株式会社 grinning face سلام"
     assert len(r2b) == len(mixed_text)
     assert all(0 <= index < len(mixed_text) for index in b2r)
     assert cursor is not None and 0 <= cursor <= len(cells)
@@ -570,8 +575,46 @@ def test_emoji_description_translation():
     assert r2b == [0] + list(range(len("goggles"), len(cells)))
     assert cursor == len("goggles")
 
+    calls.clear()
+    plugin._hooked_translate(["en-ueb-g1.ctb"], "Hi🥽Vision")
+    assert calls[0][0] == "Hi goggles Vision"
+
     plugin.terminate()
     print("Emoji name substitution and original cursor/routing offsets verified!")
+
+
+def test_emoji_sequence_descriptions():
+    print("\n=== Testing Composite Emoji Descriptions ===")
+    plugin = autoBraille.GlobalPlugin()
+    calls = []
+
+    def recording_translate(table_list, inbuf, typeform=None, mode=0, cursorPos=None):
+        calls.append((inbuf, typeform, cursorPos))
+        return dummy_translate(table_list, inbuf, typeform=typeform, mode=mode, cursorPos=cursorPos)
+
+    plugin._orig_translate = recording_translate
+    text = "👨‍👩‍👧‍👦 👍🏽 🇺🇸 1️⃣ 🫨 👩‍🚀 👋🏽"
+    cells, b2r, r2b, cursor = plugin._hooked_translate(
+        ["en-ueb-g1.ctb"],
+        text,
+        cursorPos=7,
+    )
+
+    expected = (
+        "family thumbs up medium skin tone flag United States digit one keycap "
+        "shaking face woman, rocket waving hand sign, medium skin tone"
+    )
+    assert calls[0][0] == expected
+    assert calls[0][2] == len("family")
+    assert b2r[:len("family")] == [0] * len("family")
+    assert r2b[:7] == [0] * 7
+    assert len(r2b) == len(text)
+    assert all(0 <= index < len(text) for index in b2r)
+    assert cursor == len("family")
+    assert len(cells) == len(expected)
+
+    plugin.terminate()
+    print("Family, skin-tone, flag, keycap, and Unicode-name fallback verified!")
 
 
 def test_hardware_status_cells():
@@ -783,6 +826,7 @@ if __name__ == "__main__":
     test_math_stem_detection()
     test_nvda_unicode_normalization()
     test_emoji_description_translation()
+    test_emoji_sequence_descriptions()
     test_hardware_status_cells()
     test_profile_aware_switching()
     test_unassigned_display_shortcuts()
