@@ -921,6 +921,41 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if not config.conf.get("autoBraille", {}).get("enabled", True) or not inbuf:
 			return self._orig_translate(tableList, inbuf, typeform=typeform, mode=mode, cursorPos=cursorPos)
 
+		original_inbuf = inbuf
+		normalization_converter = None
+		if config.conf.get("braille", {}).get("unicodeNormalization", False):
+			from textUtils import (
+				UnicodeNormalizationOffsetConverter,
+				isUnicodeNormalized,
+			)
+
+			if not isUnicodeNormalized(inbuf):
+				normalization_converter = UnicodeNormalizationOffsetConverter(inbuf)
+				inbuf = normalization_converter.encoded
+				if typeform is not None:
+					typeform = [
+						typeform[normalization_converter.encodedToStrOffsets(index)]
+						for index in range(normalization_converter.encodedStringLength)
+					]
+				if cursorPos is not None:
+					if cursorPos == len(original_inbuf):
+						cursorPos = normalization_converter.encodedStringLength
+					else:
+						cursorPos = normalization_converter.strToEncodedOffsets(cursorPos)
+
+		def restore_normalization_offsets(
+			result: Tuple[List[int], List[int], List[int], Optional[int]],
+		) -> Tuple[List[int], List[int], List[int], Optional[int]]:
+			if normalization_converter is None:
+				return result
+			cells, b2r, r2b, cur = result
+			b2r = [normalization_converter.encodedToStrOffsets(index) for index in b2r]
+			r2b = [
+				r2b[normalization_converter.strToEncodedOffsets(index)]
+				for index in range(len(original_inbuf))
+			]
+			return cells, b2r, r2b, cur
+
 		primary_script = translator.get_primary_script(tableList)
 		enabled_scripts = translator.get_enabled_scripts(tableList)
 		secondary_scripts = {s for s in enabled_scripts if s != primary_script}
@@ -987,8 +1022,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			primary_tbl = cfg_ab.get("primaryTable", "auto")
 			if primary_tbl and primary_tbl != "auto":
 				chain = translator.get_table_chain_for_file(primary_tbl)
-				return self._orig_translate(chain, inbuf, typeform=typeform, mode=mode, cursorPos=cursorPos)
-			return self._orig_translate(tableList, inbuf, typeform=typeform, mode=mode, cursorPos=cursorPos)
+				result = self._orig_translate(
+					chain,
+					inbuf,
+					typeform=typeform,
+					mode=mode,
+					cursorPos=cursorPos,
+				)
+			else:
+				result = self._orig_translate(
+					tableList,
+					inbuf,
+					typeform=typeform,
+					mode=mode,
+					cursorPos=cursorPos,
+				)
+			return restore_normalization_offsets(result)
 
 		# Mixed or secondary script detected, doc spans present, or tactile markers active
 		result = translator.multi_script_translate(
@@ -1001,7 +1050,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			doc_lang_spans=doc_spans,
 		)
 		self.apply_status_cells(update_display=False)
-		return result
+		return restore_normalization_offsets(result)
 
 	# Translators: Description for gesture script that toggles multi-script translation on and off
 	# Translators: Category name for Auto Braille gesture commands in NVDA Input Gestures
