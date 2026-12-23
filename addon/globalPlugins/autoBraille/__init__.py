@@ -49,6 +49,45 @@ from . import translator
 
 addonHandler.initTranslation()
 
+
+class _EmojiDescriptionOffsetConverter:
+	"""Replace named emoji with NVDA CLDR descriptions while preserving text offsets."""
+
+	def __init__(self, text: str, locale: str) -> None:
+		import characterProcessing
+
+		self.decoded = text
+		self._str_to_encoded: List[int] = []
+		self._encoded_to_str: List[int] = []
+		encoded_parts: List[str] = []
+		encoded_length = 0
+		for index, character in enumerate(text):
+			self._str_to_encoded.append(encoded_length)
+			codepoint = ord(character)
+			if 0x1F000 <= codepoint <= 0x1FAFF or 0x2600 <= codepoint <= 0x27FF:
+				replacement = characterProcessing.processSpeechSymbol(locale, character)
+			else:
+				replacement = character
+			if not replacement:
+				replacement = character
+			encoded_parts.append(replacement)
+			self._encoded_to_str.extend([index] * len(replacement))
+			encoded_length += len(replacement)
+		self.encoded = "".join(encoded_parts)
+
+	@property
+	def encodedStringLength(self) -> int:
+		return len(self.encoded)
+
+	def strToEncodedOffsets(self, index: int) -> int:
+		if index == len(self.decoded):
+			return self.encodedStringLength
+		return self._str_to_encoded[index]
+
+	def encodedToStrOffsets(self, index: int) -> int:
+		return self._encoded_to_str[index]
+
+
 # Build comprehensive confspec dynamically from scripts_data
 confspec: Dict[str, str] = {
 	# General & Primary
@@ -922,7 +961,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			return self._orig_translate(tableList, inbuf, typeform=typeform, mode=mode, cursorPos=cursorPos)
 
 		original_inbuf = inbuf
-		normalization_converter = None
+		offset_converters: List[Any] = []
+		if any(
+			0x1F000 <= ord(character) <= 0x1FAFF or 0x2600 <= ord(character) <= 0x27FF
+			for character in inbuf
+		):
+			import languageHandler
+
+			emoji_converter = _EmojiDescriptionOffsetConverter(inbuf, languageHandler.getLanguage())
+			if emoji_converter.encoded != inbuf:
+				offset_converters.append(emoji_converter)
+				inbuf = emoji_converter.encoded
 		if config.conf.get("braille", {}).get("unicodeNormalization", False):
 			from textUtils import (
 				UnicodeNormalizationOffsetConverter,
@@ -930,28 +979,41 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			)
 
 			if not isUnicodeNormalized(inbuf):
-				normalization_converter = UnicodeNormalizationOffsetConverter(inbuf)
-				inbuf = normalization_converter.encoded
-				if typeform is not None:
-					typeform = [
-						typeform[normalization_converter.encodedToStrOffsets(index)]
-						for index in range(normalization_converter.encodedStringLength)
-					]
-				if cursorPos is not None:
-					if cursorPos == len(original_inbuf):
-						cursorPos = normalization_converter.encodedStringLength
-					else:
-						cursorPos = normalization_converter.strToEncodedOffsets(cursorPos)
+				offset_converters.append(UnicodeNormalizationOffsetConverter(inbuf))
+				inbuf = offset_converters[-1].encoded
 
-		def restore_normalization_offsets(
+		def offset_to_original(index: int) -> int:
+			for converter in reversed(offset_converters):
+				index = converter.encodedToStrOffsets(index)
+			return index
+
+		def offset_to_encoded(index: int) -> int:
+			for converter in offset_converters:
+				index = converter.strToEncodedOffsets(index)
+			return index
+
+		if offset_converters:
+			if typeform is not None:
+				typeform = [
+					typeform[offset_to_original(index)]
+					for index in range(offset_converters[-1].encodedStringLength)
+				]
+			if cursorPos is not None:
+				if cursorPos == len(original_inbuf):
+					cursorPos = offset_converters[-1].encodedStringLength
+				else:
+					for converter in offset_converters:
+						cursorPos = converter.strToEncodedOffsets(cursorPos)
+
+		def restore_transformation_offsets(
 			result: Tuple[List[int], List[int], List[int], Optional[int]],
 		) -> Tuple[List[int], List[int], List[int], Optional[int]]:
-			if normalization_converter is None:
+			if not offset_converters:
 				return result
 			cells, b2r, r2b, cur = result
-			b2r = [normalization_converter.encodedToStrOffsets(index) for index in b2r]
+			b2r = [offset_to_original(index) for index in b2r]
 			r2b = [
-				r2b[normalization_converter.strToEncodedOffsets(index)]
+				r2b[offset_to_encoded(index)]
 				for index in range(len(original_inbuf))
 			]
 			return cells, b2r, r2b, cur
@@ -1037,7 +1099,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					mode=mode,
 					cursorPos=cursorPos,
 				)
-			return restore_normalization_offsets(result)
+			return restore_transformation_offsets(result)
 
 		# Mixed or secondary script detected, doc spans present, or tactile markers active
 		result = translator.multi_script_translate(
@@ -1050,7 +1112,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			doc_lang_spans=doc_spans,
 		)
 		self.apply_status_cells(update_display=False)
-		return restore_normalization_offsets(result)
+		return restore_transformation_offsets(result)
 
 	# Translators: Description for gesture script that toggles multi-script translation on and off
 	# Translators: Category name for Auto Braille gesture commands in NVDA Input Gestures
