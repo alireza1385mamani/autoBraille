@@ -251,6 +251,16 @@ text_utils_mock.isUnicodeNormalized = lambda text: (
 )
 sys.modules["textUtils"] = text_utils_mock
 
+language_handler_mock = types.ModuleType("languageHandler")
+language_handler_mock.getLanguage = lambda: "en"
+sys.modules["languageHandler"] = language_handler_mock
+
+character_processing_mock = types.ModuleType("characterProcessing")
+character_processing_mock.processSpeechSymbol = lambda locale, symbol: (
+    "goggles" if symbol == "🥽" else symbol
+)
+sys.modules["characterProcessing"] = character_processing_mock
+
 scriptHandler_mock = types.ModuleType("scriptHandler")
 
 
@@ -498,8 +508,8 @@ def test_nvda_unicode_normalization():
         return dummy_translate(table_list, inbuf, typeform=typeform, mode=mode, cursorPos=cursorPos)
 
     plugin._orig_translate = recording_translate
-    text = "㍿😀"
-    original_typeform = [1, 2]
+    text = "🥽㍿😀"
+    original_typeform = [1, 2, 3]
     cells, b2r, r2b, cursor = plugin._hooked_translate(
         ["en-ueb-g1.ctb"],
         text,
@@ -507,22 +517,22 @@ def test_nvda_unicode_normalization():
         cursorPos=1,
     )
 
-    assert calls[0][0] == "株式会社😀"
-    assert calls[0][1] == [1, 1, 1, 1, 2]
-    assert calls[0][2] == 4
-    assert len(cells) == 5
-    assert b2r == [0, 0, 0, 0, 1]
-    assert r2b == [0, 4]
-    assert cursor == 4
+    assert calls[0][0] == "goggles株式会社😀"
+    assert calls[0][1] == [1] * 7 + [2] * 4 + [3]
+    assert calls[0][2] == 7
+    assert len(cells) == 12
+    assert b2r == [0] * 7 + [1] * 4 + [2]
+    assert r2b == [0, 7, 11]
+    assert cursor == 7
 
     calls.clear()
-    mixed_text = "㍿😀 سلام"
+    mixed_text = "🥽㍿😀 سلام"
     cells, b2r, r2b, cursor = plugin._hooked_translate(
         ["en-ueb-g1.ctb"],
         mixed_text,
         cursorPos=1,
     )
-    assert "".join(call[0] for call in calls) == "株式会社😀 سلام"
+    assert "".join(call[0] for call in calls) == "goggles株式会社😀 سلام"
     assert len(r2b) == len(mixed_text)
     assert all(0 <= index < len(mixed_text) for index in b2r)
     assert cursor is not None and 0 <= cursor <= len(cells)
@@ -530,6 +540,38 @@ def test_nvda_unicode_normalization():
     plugin.terminate()
     config_mock.conf["braille"]["unicodeNormalization"] = previous_setting
     print("NVDA Unicode normalization and source-offset mapping verified!")
+
+
+def test_emoji_description_translation():
+    print("\n=== Testing NVDA Emoji Description Translation ===")
+    plugin = autoBraille.GlobalPlugin()
+    calls = []
+
+    def recording_translate(table_list, inbuf, typeform=None, mode=0, cursorPos=None):
+        calls.append((inbuf, typeform, cursorPos))
+        return dummy_translate(table_list, inbuf, typeform=typeform, mode=mode, cursorPos=cursorPos)
+
+    plugin._orig_translate = recording_translate
+    text = "🥽 VisionPro MAX"
+    typeform = list(range(len(text)))
+    cells, b2r, r2b, cursor = plugin._hooked_translate(
+        ["en-ueb-g1.ctb"],
+        text,
+        typeform=typeform,
+        cursorPos=1,
+    )
+
+    assert calls[0][0] == "goggles VisionPro MAX"
+    assert calls[0][1] == [0] * len("goggles") + typeform[1:]
+    assert calls[0][2] == len("goggles")
+    assert len(cells) == len("goggles VisionPro MAX")
+    assert b2r[:len("goggles")] == [0] * len("goggles")
+    assert b2r[len("goggles"):] == list(range(1, len(text)))
+    assert r2b == [0] + list(range(len("goggles"), len(cells)))
+    assert cursor == len("goggles")
+
+    plugin.terminate()
+    print("Emoji name substitution and original cursor/routing offsets verified!")
 
 
 def test_hardware_status_cells():
@@ -740,6 +782,7 @@ def test_custom_dictionary_overrides():
 if __name__ == "__main__":
     test_math_stem_detection()
     test_nvda_unicode_normalization()
+    test_emoji_description_translation()
     test_hardware_status_cells()
     test_profile_aware_switching()
     test_unassigned_display_shortcuts()
