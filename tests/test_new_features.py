@@ -13,6 +13,7 @@ import builtins
 import os
 import sys
 import types
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -55,6 +56,7 @@ class DummyConf(dict):
         self["braille"] = {
             "translationTable": "en-ueb-g1.ctb",
             "inputTable": "en-ueb-g1.ctb",
+            "unicodeNormalization": False,
         }
 
 
@@ -214,6 +216,40 @@ def dummy_translate(tableList, inbuf, typeform=None, mode=0, cursorPos=None):
 
 louisHelper_mock.translate = dummy_translate
 sys.modules["louisHelper"] = louisHelper_mock
+
+text_utils_mock = types.ModuleType("textUtils")
+
+
+class DummyUnicodeNormalizationOffsetConverter:
+    def __init__(self, text):
+        self.decoded = text
+        self.encoded = ""
+        self._str_to_encoded = []
+        self._encoded_to_str = []
+        for index, character in enumerate(text):
+            self._str_to_encoded.append(len(self.encoded))
+            normalized = unicodedata.normalize("NFKC", character)
+            self.encoded += normalized
+            self._encoded_to_str.extend([index] * len(normalized))
+
+    @property
+    def encodedStringLength(self):
+        return len(self.encoded)
+
+    def strToEncodedOffsets(self, index):
+        if index == len(self.decoded):
+            return self.encodedStringLength
+        return self._str_to_encoded[index]
+
+    def encodedToStrOffsets(self, index):
+        return self._encoded_to_str[index]
+
+
+text_utils_mock.UnicodeNormalizationOffsetConverter = DummyUnicodeNormalizationOffsetConverter
+text_utils_mock.isUnicodeNormalized = lambda text: (
+    all(unicodedata.normalize("NFKC", character) == character for character in text)
+)
+sys.modules["textUtils"] = text_utils_mock
 
 scriptHandler_mock = types.ModuleType("scriptHandler")
 
@@ -450,6 +486,52 @@ def test_math_stem_detection():
     print("Math & STEM formula detection and routing verified 100%!")
 
 
+def test_nvda_unicode_normalization():
+    print("\n=== Testing NVDA Unicode Normalization ===")
+    previous_setting = config_mock.conf["braille"]["unicodeNormalization"]
+    config_mock.conf["braille"]["unicodeNormalization"] = True
+    plugin = autoBraille.GlobalPlugin()
+    calls = []
+
+    def recording_translate(table_list, inbuf, typeform=None, mode=0, cursorPos=None):
+        calls.append((inbuf, typeform, cursorPos))
+        return dummy_translate(table_list, inbuf, typeform=typeform, mode=mode, cursorPos=cursorPos)
+
+    plugin._orig_translate = recording_translate
+    text = "㍿😀"
+    original_typeform = [1, 2]
+    cells, b2r, r2b, cursor = plugin._hooked_translate(
+        ["en-ueb-g1.ctb"],
+        text,
+        typeform=original_typeform,
+        cursorPos=1,
+    )
+
+    assert calls[0][0] == "株式会社😀"
+    assert calls[0][1] == [1, 1, 1, 1, 2]
+    assert calls[0][2] == 4
+    assert len(cells) == 5
+    assert b2r == [0, 0, 0, 0, 1]
+    assert r2b == [0, 4]
+    assert cursor == 4
+
+    calls.clear()
+    mixed_text = "㍿😀 سلام"
+    cells, b2r, r2b, cursor = plugin._hooked_translate(
+        ["en-ueb-g1.ctb"],
+        mixed_text,
+        cursorPos=1,
+    )
+    assert "".join(call[0] for call in calls) == "株式会社😀 سلام"
+    assert len(r2b) == len(mixed_text)
+    assert all(0 <= index < len(mixed_text) for index in b2r)
+    assert cursor is not None and 0 <= cursor <= len(cells)
+
+    plugin.terminate()
+    config_mock.conf["braille"]["unicodeNormalization"] = previous_setting
+    print("NVDA Unicode normalization and source-offset mapping verified!")
+
+
 def test_hardware_status_cells():
     print("\n=== 2. Testing Hardware Status Cell Language Indicators ===")
 
@@ -657,6 +739,7 @@ def test_custom_dictionary_overrides():
 
 if __name__ == "__main__":
     test_math_stem_detection()
+    test_nvda_unicode_normalization()
     test_hardware_status_cells()
     test_profile_aware_switching()
     test_unassigned_display_shortcuts()
